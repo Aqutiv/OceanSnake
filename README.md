@@ -11,7 +11,7 @@ You can try a live playable version of this game here: https://html.cafe/x726e33
 - Offline cache through `service-worker.js` when served from a static HTTPS host
 - Responsive desktop and mobile layout
 - Mouse, touch, keyboard (WASD or arrow keys), and gamepad input
-- In-arena timers for the combo window, level progress, and invincibility on every screen size
+- Combo timer around the snake's head, with level progress and invincibility bars above the arena on every screen size
 - Capability-detected mobile vibration, sequenced gamepad rumble, and an optional USB DualSense WebHID fallback
 - Optional USB DualSense touchpad steering in Chromium browsers
 - Pause, mute, haptics, and restart controls with keyboard shortcuts

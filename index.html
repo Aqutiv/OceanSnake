@@ -77,11 +77,75 @@
       z-index: 2;
     }
 
+    .topbar {
+      display: grid;
+      grid-template-columns: minmax(max-content, 1fr) minmax(0, 300px) minmax(max-content, 1fr);
+    }
+
     .brand {
       display: flex;
       align-items: center;
       gap: 12px;
       min-width: 0;
+    }
+
+    /* Out-of-flow second row: the header, and with it the arena, keeps its
+       size when invincibility starts. */
+    .hud {
+      position: relative;
+      min-width: 0;
+      font-size: 0.74rem;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .hud-row {
+      display: grid;
+      grid-template-columns: 5.6em minmax(0, 1fr) 1.9em;
+      align-items: center;
+      gap: 8px;
+      height: 16px;
+    }
+
+    .hud-row[hidden] {
+      display: none;
+    }
+
+    .hud-row--power {
+      position: absolute;
+      inset: 100% 0 auto;
+      margin-top: 3px;
+    }
+
+    .hud-label {
+      text-align: right;
+    }
+
+    .hud-track {
+      height: 6px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(226, 251, 255, 0.16);
+    }
+
+    .hud-fill {
+      height: 100%;
+      border-radius: inherit;
+      background: currentColor;
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform 0.15s linear;
+    }
+
+    .hud-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+
+    .hud-value {
+      font-variant-numeric: tabular-nums;
     }
 
     .brand-logo {
@@ -465,6 +529,10 @@
       .dot {
         animation: none;
       }
+
+      .hud-fill {
+        transition: none;
+      }
     }
 
     .bottombar {
@@ -772,7 +840,66 @@
       }
     }
 
+    /* Too narrow to fit the bars beside the title: give them one slim row of
+       their own, side by side so its height never changes. */
+    @media (max-width: 640px) and (min-height: 541px) {
+      .topbar {
+        grid-template-columns: minmax(0, 1fr) auto;
+        row-gap: 2px;
+      }
+
+      .hud {
+        grid-column: 1 / -1;
+        order: 1;
+        display: flex;
+        gap: 14px;
+        height: 12px;
+        margin-bottom: -3px;
+        padding: 0 4px;
+        font-size: 0.68rem;
+      }
+
+      .hud-row {
+        flex: 1 1 0;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 7px;
+        height: 12px;
+      }
+
+      .hud-row--power {
+        position: static;
+        margin-top: 0;
+      }
+
+      .hud-track {
+        height: 5px;
+      }
+
+      .hud-value {
+        min-width: 1.6em;
+      }
+    }
+
+    /* Leaves room for five-digit scores beside the title. */
+    @media (max-width: 340px) {
+      h1 {
+        font-size: 0.9rem;
+      }
+    }
+
     @media (max-height: 540px) and (pointer: coarse) {
+      .hud {
+        font-size: 0.68rem;
+      }
+
+      .hud-row {
+        height: 13px;
+      }
+
+      .hud-row--power {
+        margin-top: 1px;
+      }
+
       .shell {
         gap: 6px;
         padding:
@@ -857,6 +984,18 @@
       <div class="brand" aria-label="Ocean Snake">
         <img class="brand-logo" src="assets/ocean-snake-idle-loop-256.webp" alt="" width="256" height="256" aria-hidden="true">
         <h1>Ocean <span class="brand-accent">Snake</span></h1>
+      </div>
+      <div class="hud" role="group" aria-label="Progress">
+        <div class="hud-row" id="hudLevel" role="progressbar" aria-label="Level progress" aria-valuemin="0" aria-valuemax="100">
+          <span class="hud-label"></span>
+          <div class="hud-track"><div class="hud-fill"></div></div>
+          <span class="hud-dot"></span>
+        </div>
+        <div class="hud-row hud-row--power" id="hudPower" role="progressbar" aria-label="Invincibility remaining" aria-valuemin="0" aria-valuemax="100" hidden>
+          <span class="hud-label"></span>
+          <div class="hud-track"><div class="hud-fill"></div></div>
+          <span class="hud-value"></span>
+        </div>
       </div>
       <div class="stats" aria-live="polite">
         <div class="stat stat--score" aria-label="Score">
@@ -977,6 +1116,18 @@
       const ctx = canvas.getContext("2d");
       const scoreEl = document.getElementById("score");
       const bestEl = document.getElementById("best");
+      const hudRow = (id) => {
+        const row = document.getElementById(id);
+        return {
+          row,
+          label: row.querySelector(".hud-label"),
+          fill: row.querySelector(".hud-fill"),
+          end: row.lastElementChild,
+          shown: ""
+        };
+      };
+      const hudLevel = hudRow("hudLevel");
+      const hudPower = hudRow("hudPower");
       const centerState = document.getElementById("centerState");
       const stateTitle = document.getElementById("stateTitle");
       const stateCopy = document.getElementById("stateCopy");
@@ -5772,22 +5923,8 @@
         ctx.restore();
       }
 
-      // Outlined text and plain strokes only: these run every frame, and
+      // Plain strokes and outlined text only: this runs every frame, and
       // shadowBlur would be a real cost on slow devices.
-      function drawHudText(text, x, y, color) {
-        ctx.strokeText(text, x, y);
-        ctx.fillStyle = color;
-        ctx.fillText(text, x, y);
-      }
-
-      function setHudTextStyle(fontSize) {
-        ctx.textBaseline = "middle";
-        ctx.lineJoin = "round";
-        ctx.font = `600 ${fontSize}px Sora, ui-sans-serif, system-ui, sans-serif`;
-        ctx.strokeStyle = "rgba(3, 19, 31, 0.6)";
-        ctx.lineWidth = 3;
-      }
-
       function drawComboRing() {
         if (gameState !== "playing" || comboCount <= 0) return;
         const remaining = comboExpiresAt - gameClock();
@@ -5819,79 +5956,61 @@
           const below = head.y + offset + fontSize * 0.6 < ARENA.height;
           ctx.globalAlpha = 1;
           ctx.textAlign = "center";
-          setHudTextStyle(fontSize);
-          drawHudText(
-            `x${comboMultiplier}`,
-            clamp(head.x, fontSize, Math.max(fontSize, ARENA.width - fontSize)),
-            below ? head.y + offset : head.y - offset,
-            color
-          );
+          ctx.textBaseline = "middle";
+          ctx.lineJoin = "round";
+          ctx.font = `600 ${fontSize}px Sora, ui-sans-serif, system-ui, sans-serif`;
+          ctx.strokeStyle = "rgba(3, 19, 31, 0.6)";
+          ctx.lineWidth = 3;
+          ctx.fillStyle = color;
+          const labelX = clamp(head.x, fontSize, Math.max(fontSize, ARENA.width - fontSize));
+          const labelY = below ? head.y + offset : head.y - offset;
+          ctx.strokeText(`x${comboMultiplier}`, labelX, labelY);
+          ctx.fillText(`x${comboMultiplier}`, labelX, labelY);
         }
         ctx.restore();
       }
 
-      function drawHudBar(y, label, fraction, color, trailing) {
-        const mobile = isMobileLayout();
-        const width = Math.min(240, ARENA.width * 0.38);
-        const left = (ARENA.width - width) * 0.5;
-        const right = left + width;
-        const gap = mobile ? 7 : 11;
-        ctx.textAlign = "right";
-        drawHudText(label, left - gap, y, color);
-
-        ctx.save();
-        ctx.lineCap = "round";
-        ctx.lineWidth = mobile ? 4 : 6;
-        ctx.strokeStyle = "rgba(226, 251, 255, 0.18)";
-        ctx.beginPath();
-        ctx.moveTo(left, y);
-        ctx.lineTo(right, y);
-        ctx.stroke();
-        if (fraction > 0) {
-          ctx.strokeStyle = color;
-          ctx.beginPath();
-          ctx.moveTo(left, y);
-          ctx.lineTo(left + width * Math.min(1, fraction), y);
-          ctx.stroke();
-        }
-        ctx.restore();
-
-        if (trailing.dot) {
-          ctx.fillStyle = trailing.dot;
-          ctx.beginPath();
-          ctx.arc(right + gap + 1, y, mobile ? 3.5 : 5, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.textAlign = "left";
-          drawHudText(trailing.text, right + gap, y, color);
-        }
+      // Runs every frame, so it only touches the page when something visible
+      // changed. Whole percents keep a draining timer to a few writes a second.
+      function showHudRow(hud, label, fraction, color) {
+        const percent = Math.round(clamp(fraction, 0, 1) * 100);
+        const shown = `${label}|${percent}|${color}`;
+        if (hud.shown === shown) return;
+        hud.shown = shown;
+        hud.label.textContent = label;
+        hud.fill.style.transform = `scaleX(${percent / 100})`;
+        hud.row.style.color = color;
+        hud.row.setAttribute("aria-valuenow", String(percent));
+        hud.row.setAttribute("aria-valuetext", `${label}, ${percent}%`);
       }
 
-      function drawArenaHud() {
-        const mobile = isMobileLayout();
-        // Clear of the arena frame, whose inner edge is 15 units in.
-        const firstRow = mobile ? 26 : 31;
-        const rowGap = mobile ? 15 : 22;
-        ctx.save();
-        ctx.globalAlpha = 0.85;
-        setHudTextStyle(mobile ? 11 : 15);
-        drawHudBar(firstRow, `Level ${foodLevel + 1}`, foodLevelBites / currentFoodQuota(), currentFoodTheme().main, {
-          dot: FOOD_THEMES[(foodLevel + 1) % FOOD_THEMES.length].main
-        });
+      function updateHud() {
+        const nextColor = FOOD_THEMES[(foodLevel + 1) % FOOD_THEMES.length].main;
+        showHudRow(hudLevel, `Level ${foodLevel + 1}`, foodLevelBites / currentFoodQuota(), currentFoodTheme().main);
+        if (hudLevel.next !== nextColor) {
+          hudLevel.next = nextColor;
+          hudLevel.end.style.background = nextColor;
+        }
 
+        const invincible = isInvincibleMode();
+        if (hudPower.row.hidden === invincible) hudPower.row.hidden = !invincible;
+        if (!invincible) return;
+
+        let value;
         if (isInvincibilityWarningActive()) {
           const remaining = invincibilityWarningRemaining();
-          drawHudBar(firstRow + rowGap, "Ending", remaining / (INVINCIBLE_ENDING_WARNING_MS / 1000), "#ffd166", {
-            text: remaining.toFixed(1)
-          });
-        } else if (isInvincibleMode()) {
+          value = remaining.toFixed(1);
+          showHudRow(hudPower, "Ending", remaining / (INVINCIBLE_ENDING_WARNING_MS / 1000), "#ffd166");
+        } else {
           const bites = remainingInvincibleBites();
           const timeLeft = Math.max(0, invincibleUntil - gameClock()) / INVINCIBLE_DURATION_MS;
-          drawHudBar(firstRow + rowGap, "Invincible", Math.min(bites / invincibleBitesGranted, timeLeft), "#c9a7ff", {
-            text: String(bites)
-          });
+          value = String(bites);
+          showHudRow(hudPower, "Invincible", Math.min(bites / invincibleBitesGranted, timeLeft), "#c9a7ff");
         }
-        ctx.restore();
+        if (hudPower.value !== value) {
+          hudPower.value = value;
+          hudPower.end.textContent = value;
+        }
       }
 
       function drawGlassReflections() {
@@ -5949,7 +6068,6 @@
           ctx.restore();
         }
         drawGlassReflections();
-        drawArenaHud();
         drawDeathFlash(deadTime);
       }
 
@@ -6087,6 +6205,7 @@
         }
 
         draw();
+        updateHud();
         requestAnimationFrame(frame);
       }
 
