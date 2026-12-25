@@ -92,7 +92,10 @@ ES modules-style code operating on a `<canvas id="game">`. Notable patterns:
   `syncArenaSize`, `scaleWorld` — the arena rescales on resize.
 - Synthesized ambient music via Web Audio (`musicConfig`, `createMusicTrack`, `switchMusic`,
   `fadeMusicTo`) used as a fallback; audio suspends/resumes with game state.
-- Input is multi-modal: pointer-drag steering, on-screen mobile joystick, WASD/arrow keys,
+- Timed effects (combo, invincibility) are `performance.now()` deadlines that `setPaused` pushes back
+  on resume. Read them through `gameClock()` when drawing, so they freeze on the pause screen.
+- Input is multi-modal: pointer-drag steering, on-screen mobile joystick, held WASD/arrow keys
+  (`heldSteerKeys`; clear them with `clearSteerKeys` wherever the other controls are reset),
   Gamepad API (analog/D-pad), and an optional **USB DualSense via WebHID** for raw touchpad
   steering and rumble. WebHID only initializes after an explicit user gesture + browser prompt.
 - Haptics use, in order of preference: WebHID DualSense output, the Gamepad haptic actuator,
