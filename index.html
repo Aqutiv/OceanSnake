@@ -77,11 +77,75 @@
       z-index: 2;
     }
 
+    .topbar {
+      display: grid;
+      grid-template-columns: minmax(max-content, 1fr) minmax(0, 300px) minmax(max-content, 1fr);
+    }
+
     .brand {
       display: flex;
       align-items: center;
       gap: 12px;
       min-width: 0;
+    }
+
+    /* Out-of-flow second row: the header, and with it the arena, keeps its
+       size when invincibility starts. */
+    .hud {
+      position: relative;
+      min-width: 0;
+      font-size: 0.74rem;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+    }
+
+    .hud-row {
+      display: grid;
+      grid-template-columns: 5.6em minmax(0, 1fr) 1.9em;
+      align-items: center;
+      gap: 8px;
+      height: 16px;
+    }
+
+    .hud-row[hidden] {
+      display: none;
+    }
+
+    .hud-row--power {
+      position: absolute;
+      inset: 100% 0 auto;
+      margin-top: 3px;
+    }
+
+    .hud-label {
+      text-align: right;
+    }
+
+    .hud-track {
+      height: 6px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(226, 251, 255, 0.16);
+    }
+
+    .hud-fill {
+      height: 100%;
+      border-radius: inherit;
+      background: currentColor;
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform 0.15s linear;
+    }
+
+    .hud-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+    }
+
+    .hud-value {
+      font-variant-numeric: tabular-nums;
     }
 
     .brand-logo {
@@ -465,6 +529,10 @@
       .dot {
         animation: none;
       }
+
+      .hud-fill {
+        transition: none;
+      }
     }
 
     .bottombar {
@@ -616,6 +684,9 @@
       }
 
       .arena-wrap {
+        /* An auto row would grow to the canvas's own aspect ratio and push the
+           arena off the bottom of landscape phones. */
+        grid-template-rows: minmax(0, 1fr);
         align-items: stretch;
         justify-items: stretch;
       }
@@ -769,7 +840,66 @@
       }
     }
 
+    /* Too narrow to fit the bars beside the title: give them one slim row of
+       their own, side by side so its height never changes. */
+    @media (max-width: 640px) and (min-height: 541px) {
+      .topbar {
+        grid-template-columns: minmax(0, 1fr) auto;
+        row-gap: 2px;
+      }
+
+      .hud {
+        grid-column: 1 / -1;
+        order: 1;
+        display: flex;
+        gap: 14px;
+        height: 12px;
+        margin-bottom: -3px;
+        padding: 0 4px;
+        font-size: 0.68rem;
+      }
+
+      .hud-row {
+        flex: 1 1 0;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 7px;
+        height: 12px;
+      }
+
+      .hud-row--power {
+        position: static;
+        margin-top: 0;
+      }
+
+      .hud-track {
+        height: 5px;
+      }
+
+      .hud-value {
+        min-width: 1.6em;
+      }
+    }
+
+    /* Leaves room for five-digit scores beside the title. */
+    @media (max-width: 340px) {
+      h1 {
+        font-size: 0.9rem;
+      }
+    }
+
     @media (max-height: 540px) and (pointer: coarse) {
+      .hud {
+        font-size: 0.68rem;
+      }
+
+      .hud-row {
+        height: 13px;
+      }
+
+      .hud-row--power {
+        margin-top: 1px;
+      }
+
       .shell {
         gap: 6px;
         padding:
@@ -854,6 +984,18 @@
       <div class="brand" aria-label="Ocean Snake">
         <img class="brand-logo" src="assets/ocean-snake-idle-loop-256.webp" alt="" width="256" height="256" aria-hidden="true">
         <h1>Ocean <span class="brand-accent">Snake</span></h1>
+      </div>
+      <div class="hud" role="group" aria-label="Progress">
+        <div class="hud-row" id="hudLevel" role="progressbar" aria-label="Level progress" aria-valuemin="0" aria-valuemax="100">
+          <span class="hud-label"></span>
+          <div class="hud-track"><div class="hud-fill"></div></div>
+          <span class="hud-dot"></span>
+        </div>
+        <div class="hud-row hud-row--power" id="hudPower" role="progressbar" aria-label="Invincibility remaining" aria-valuemin="0" aria-valuemax="100" hidden>
+          <span class="hud-label"></span>
+          <div class="hud-track"><div class="hud-fill"></div></div>
+          <span class="hud-value"></span>
+        </div>
       </div>
       <div class="stats" aria-live="polite">
         <div class="stat stat--score" aria-label="Score">
@@ -974,6 +1116,18 @@
       const ctx = canvas.getContext("2d");
       const scoreEl = document.getElementById("score");
       const bestEl = document.getElementById("best");
+      const hudRow = (id) => {
+        const row = document.getElementById(id);
+        return {
+          row,
+          label: row.querySelector(".hud-label"),
+          fill: row.querySelector(".hud-fill"),
+          end: row.lastElementChild,
+          shown: ""
+        };
+      };
+      const hudLevel = hudRow("hudLevel");
+      const hudPower = hudRow("hudPower");
       const centerState = document.getElementById("centerState");
       const stateTitle = document.getElementById("stateTitle");
       const stateCopy = document.getElementById("stateCopy");
@@ -1016,6 +1170,18 @@
       const JOYSTICK_MIN_STEP = 0.45;
       const JOYSTICK_MAX_STEP = 3.4;
       const JOYSTICK_RESPONSE_EXPONENT = 1.45;
+      const KEYBOARD_STEP = 3;
+      const STEER_RESTART_DELAY = 0.6;
+      const STEER_DIRECTIONS = Object.freeze({
+        w: { x: 0, y: -1 },
+        a: { x: -1, y: 0 },
+        s: { x: 0, y: 1 },
+        d: { x: 1, y: 0 },
+        arrowup: { x: 0, y: -1 },
+        arrowleft: { x: -1, y: 0 },
+        arrowdown: { x: 0, y: 1 },
+        arrowright: { x: 1, y: 0 }
+      });
       const GAMEPAD_DEADZONE = 0.24;
       const GAMEPAD_MIN_STEP = JOYSTICK_MIN_STEP;
       const GAMEPAD_MAX_STEP = JOYSTICK_MAX_STEP;
@@ -1032,6 +1198,8 @@
       const COMBO_WINDOW_MS = COMBO_WINDOW_SECONDS * 1000;
       const COMBO_BITE_STEP = 2;
       const COMBO_MAX_MULTIPLIER = 5;
+      const COMBO_ENDING_MS = 500;
+      const COMBO_ENDING_COLOR = "#ff5f6d";
       const OCEAN_PARTICLE_COUNT = 170;
       const OCEAN_BASE_SPEED = 18;
       const OCEAN_PARTICLE_MOBILE_SCALE = 0.6;
@@ -1083,6 +1251,9 @@
       const INVINCIBLE_BITE_LIMIT = 5;
       const INVINCIBLE_DURATION_MS = 30000;
       const INVINCIBLE_ENDING_WARNING_MS = 2000;
+      const WALL_BOUNCE_INSET = 0.5;
+      const WALL_BOUNCE_MIN_DEFLECT = 0.5;
+      const WALL_BOUNCE_CUE_GAP = 0.25;
       const TOUCH_HEAD_GRAB_RADIUS = 68;
       const BACKGROUND_MUSIC_URL = "assets/music-floating-cities.mp3";
       const BACKGROUND_MUSIC_CREDIT = "Floating Cities by Kevin MacLeod (incompetech.com), licensed CC BY 4.0";
@@ -1179,11 +1350,11 @@
         bite: 1,
         swallow: 1
       });
-      const BUILD_NUMBER = 20;
-      const BUILD_DATE = "20260924.0001";
+      const BUILD_NUMBER = 21;
+      const BUILD_DATE = "20261225.0001";
       const INTRO_TITLE = "How to Play";
-      const DESKTOP_INTRO_COPY = "Steer by dragging, with WASD or the arrow keys, or with a controller.\nDualSense: Cross starts, Options pauses, Square restarts, and Triangle toggles haptics; enable its touchpad for relative drag steering.\nEat fish quickly to grow, shift colors, and build combo multipliers.\nAvoid walls and your own body.\nMagic fish grant invincibility for a spree of bites or up to 30 seconds and appear every 10-20 bites.";
-      const MOBILE_INTRO_COPY = "Steer with the joystick, by dragging in the arena, or with a connected controller.\nEat fish quickly to grow, shift colors, and build combo multipliers.\nAvoid walls and your own body.\nMagic fish grant invincibility for a spree of bites or up to 30 seconds and appear every 10-20 bites.";
+      const DESKTOP_INTRO_COPY = "Steer by dragging, by holding WASD or the arrow keys, or with a controller.\nDualSense: Cross starts, Options pauses, Square restarts, and Triangle toggles haptics; enable its touchpad for relative drag steering.\nEat fish quickly to grow, shift colors, and build combo multipliers. The ring around your head shows how long your combo lasts.\nAvoid walls and your own body.\nMagic fish grant invincibility, even against walls, for a spree of bites or up to 30 seconds and appear every 10-20 bites.";
+      const MOBILE_INTRO_COPY = "Steer by joystick, by dragging, or with a controller.\nEat fish quickly to grow, shift colors, and build combos. The ring around your head shows your combo time.\nAvoid walls and your own body.\nMagic fish come every 10-20 bites and make you invincible, even to walls, for several bites or 30 seconds.";
       const GAME_OVER_MESSAGES = [
         "The reef reclaims another hunter.",
         "The deep keeps what it defeats.",
@@ -1330,6 +1501,8 @@
       let pendingInvincibleBites;
       let invincibleWarningUntil;
       let invincibleUntil;
+      let invincibleBitesGranted;
+      let wallContactAt;
       let biteSelfGraceDistance;
       let headMotion;
       let foodLevel;
@@ -1348,6 +1521,7 @@
       let joystickVector;
       let joystickPower;
       let joystickRect = null;
+      let heldSteerKeys = [];
       let gamepadIndex = null;
       let gamepadActive = false;
       let gamepadVector = { x: 0, y: 0 };
@@ -1471,6 +1645,8 @@
         pendingInvincibleBites = 0;
         invincibleWarningUntil = 0;
         invincibleUntil = 0;
+        invincibleBitesGranted = 0;
+        wallContactAt = -10;
         biteSelfGraceDistance = 0;
         if (currentMusicTrack || musicStarted) {
           switchMusic("normal");
@@ -1509,6 +1685,7 @@
         dragging = false;
         activePointerId = null;
         dragOffset = { x: 0, y: 0 };
+        clearSteerKeys();
         resetJoystick();
         resetGamepadControl();
         resetControllerTouch();
@@ -2963,6 +3140,7 @@
         }
 
         cancelCanvasDrag();
+        clearSteerKeys();
         lastControlSource = "device";
         joystickActive = true;
         joystickPointerId = event.pointerId;
@@ -3455,6 +3633,7 @@
           activePointerId = event.pointerId;
         }
 
+        clearSteerKeys();
         dragging = true;
         canvas.classList.add("dragging");
         dragOffset = touchControl
@@ -3496,34 +3675,66 @@
         setStatus("Steering", "#8bd3ff");
       }
 
+      function clearSteerKeys() {
+        heldSteerKeys = [];
+      }
+
+      // Held keys add up like a D-pad, so two of them swim diagonally. When
+      // they cancel out, the most recent key wins.
+      function keyboardVector() {
+        let x = 0;
+        let y = 0;
+        heldSteerKeys.forEach(({ direction }) => {
+          x += direction.x;
+          y += direction.y;
+        });
+        x = Math.sign(x);
+        y = Math.sign(y);
+        const distance = Math.hypot(x, y);
+        if (!distance) return { ...heldSteerKeys[heldSteerKeys.length - 1].direction };
+        return { x: x / distance, y: y / distance };
+      }
+
       function steerWithKey(event) {
         const key = event.key.toLowerCase();
-        const directions = {
-          w: { x: 0, y: -1 },
-          a: { x: -1, y: 0 },
-          s: { x: 0, y: 1 },
-          d: { x: 1, y: 0 },
-          arrowup: { x: 0, y: -1 },
-          arrowleft: { x: -1, y: 0 },
-          arrowdown: { x: 0, y: 1 },
-          arrowright: { x: 1, y: 0 }
-        };
-        const direction = directions[key];
+        const direction = STEER_DIRECTIONS[key];
 
         if (!direction) return;
+        if (event.ctrlKey || event.altKey || event.metaKey) return;
         event.preventDefault();
         if (paused) return;
         if (dragging || joystickActive || controllerTouchState.active) return;
-        lastControlSource = "device";
 
         if (gameState === "over") {
+          // Keys are held while playing, so the one that led into the collision
+          // must not skip straight past the game-over screen.
+          if (event.repeat || pulse - deathAt < STEER_RESTART_DELAY) return;
           reset();
         }
 
+        lastControlSource = "device";
         startPlaying();
-        heading = direction;
+        // Track the physical key: releasing it still matches after Shift or Alt
+        // changed the character it types.
+        const id = event.code || key;
+        if (!heldSteerKeys.some((held) => held.id === id)) {
+          heldSteerKeys.push({ id, direction });
+        }
+        heading = keyboardVector();
         target = { ...snake[0] };
         setStatus("Steering", "#8bd3ff");
+      }
+
+      function releaseSteerKey(event) {
+        if (!heldSteerKeys.length) return;
+        // macOS sends no keyup for keys released while Cmd is down.
+        const id = event.code || event.key.toLowerCase();
+        heldSteerKeys = event.key === "Meta" ? [] : heldSteerKeys.filter((held) => held.id !== id);
+        if (heldSteerKeys.length) {
+          heading = keyboardVector();
+        } else if (gameState === "playing" && !paused) {
+          setStatus("Coasting", "#8bd3ff");
+        }
       }
 
       function handleActionKey(event) {
@@ -3605,7 +3816,38 @@
         snake.push({ x: tail.x, y: tail.y });
       }
 
-      function advanceHead(next, frameScale = 1) {
+      // While invincible the snake slides along the glass when steered into it
+      // and bounces off when coasting. A head-on hit is turned aside so the
+      // head does not swim straight back through its own body.
+      function deflectFromWalls(point) {
+        const inside = clampArenaPoint(point, headRadius() + WALL_BOUNCE_INSET);
+        const hitX = inside.x !== point.x;
+        const hitY = inside.y !== point.y;
+        if (!hitX && !hitY) return point;
+
+        let x = hitX ? Math.sign(inside.x - point.x) * Math.abs(heading.x) : heading.x;
+        let y = hitY ? Math.sign(inside.y - point.y) * Math.abs(heading.y) : heading.y;
+        if (hitX && Math.abs(y) < WALL_BOUNCE_MIN_DEFLECT) {
+          y = (y || ARENA.height * 0.5 - inside.y) < 0 ? -WALL_BOUNCE_MIN_DEFLECT : WALL_BOUNCE_MIN_DEFLECT;
+        }
+        if (hitY && Math.abs(x) < WALL_BOUNCE_MIN_DEFLECT) {
+          x = (x || ARENA.width * 0.5 - inside.x) < 0 ? -WALL_BOUNCE_MIN_DEFLECT : WALL_BOUNCE_MIN_DEFLECT;
+        }
+        const length = Math.hypot(x, y) || 1;
+        // A new object on purpose: heading can be the live gamepad vector.
+        heading = { x: x / length, y: y / length };
+
+        const newContact = pulse - wallContactAt > WALL_BOUNCE_CUE_GAP;
+        wallContactAt = pulse;
+        if (newContact) {
+          beep(220, 0.07, "sine", 0.05);
+          playHaptic("bite");
+        }
+        return inside;
+      }
+
+      function advanceHead(point, frameScale = 1) {
+        const next = isInvincibleMode() ? deflectFromWalls(point) : point;
         const previous = { ...snake[0] };
         addHeadPoint(next);
         const movement = dist(previous, next);
@@ -3673,6 +3915,17 @@
         advanceHead({
           x: head.x + gamepadVector.x * speed,
           y: head.y + gamepadVector.y * speed
+        }, frameScale);
+      }
+
+      function moveHeadWithKeys(dt) {
+        const head = snake[0];
+        const frameScale = dt * NOMINAL_SIMULATION_FPS;
+        const speed = KEYBOARD_STEP * snakeSpeedScale() * frameScale;
+        heading = keyboardVector();
+        advanceHead({
+          x: head.x + heading.x * speed,
+          y: head.y + heading.y * speed
         }, frameScale);
       }
 
@@ -3820,9 +4073,9 @@
       }
 
       function grantInvincibility() {
-        resetCombo();
         invincibleWarningUntil = 0;
         invincibleBitesRemaining = invincibleBiteLimit();
+        invincibleBitesGranted = invincibleBitesRemaining;
         invincibleUntil = performance.now() + INVINCIBLE_DURATION_MS;
         pendingInvincibleBites = 0;
         switchMusic("invincible");
@@ -3831,12 +4084,20 @@
         rewardBiteSound();
       }
 
+      // Deadlines are pushed back on resume, so while paused they have to be
+      // read against the moment the pause began.
+      function gameClock() {
+        return paused && pauseStartedAt ? pauseStartedAt : performance.now();
+      }
+
+      // The warning lasts until finishInvincibility() clears it, so protection
+      // cannot lapse partway through a frame.
       function isInvincibilityWarningActive() {
-        return invincibleWarningUntil > performance.now();
+        return invincibleWarningUntil > 0;
       }
 
       function invincibilityWarningRemaining() {
-        return Math.max(0, (invincibleWarningUntil - performance.now()) / 1000);
+        return Math.max(0, (invincibleWarningUntil - gameClock()) / 1000);
       }
 
       function isInvincibleMode() {
@@ -3978,6 +4239,9 @@
         if (musicTracks && musicTracks.invincible) {
           musicTracks.invincible.playbackRate = 1;
         }
+        // Leave room to finish crossing the body instead of dying on it the
+        // moment the effect ends.
+        biteSelfGraceDistance = Math.max(biteSelfGraceDistance, (headRadius() + bodyRadius()) * 2);
         switchMusic("normal");
         setStatus("Vulnerable", "#ffcf5a");
         maybePlaceBonusFood();
@@ -3987,8 +4251,8 @@
         if (invincibleUntil && invincibleBitesRemaining > 0 && performance.now() >= invincibleUntil) {
           startInvincibilityWarning();
         }
-        if (!invincibleWarningUntil) return;
-        if (isInvincibilityWarningActive()) {
+        if (!isInvincibilityWarningActive()) return;
+        if (invincibilityWarningRemaining() > 0) {
           updateWarningMusicEffect();
           setStatus(`Invincible ending ${invincibilityWarningRemaining().toFixed(1)}`, "#ffd166");
           return;
@@ -4034,10 +4298,6 @@
           foodLevelBites = 0;
           updateOceanFlow();
           shimmerAt = pulse;
-          resetCombo();
-          if (bonusFood) {
-            clearBonusFood();
-          }
         }
         placeFood();
         const placedBonusFood = maybePlaceBonusFood();
@@ -4111,6 +4371,7 @@
         deathBubbleTimer = 0;
         swallowBulges.length = 0;
         cancelCanvasDrag();
+        clearSteerKeys();
         resetJoystick();
         target = { ...snake[0] };
         invincibleBitesRemaining = 0;
@@ -5662,6 +5923,96 @@
         ctx.restore();
       }
 
+      // Plain strokes and outlined text only: this runs every frame, and
+      // shadowBlur would be a real cost on slow devices.
+      function drawComboRing() {
+        if (gameState !== "playing" || comboCount <= 0) return;
+        const remaining = comboExpiresAt - gameClock();
+        if (remaining <= 0) return;
+
+        const head = snake[0];
+        const headSize = headRadius();
+        const radius = headSize * 2.15;
+        const color = remaining < COMBO_ENDING_MS ? COMBO_ENDING_COLOR : currentFoodTheme().main;
+        const start = -Math.PI / 2;
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineWidth = Math.max(2.5, headSize * 0.2);
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = "rgba(3, 19, 31, 0.45)";
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.arc(head.x, head.y, radius, start, start + Math.PI * 2 * Math.min(1, remaining / COMBO_WINDOW_MS));
+        ctx.stroke();
+
+        if (comboMultiplier > 1) {
+          // Score popups rise from the bite, so the label sits below the head
+          // unless the floor is in the way.
+          const fontSize = isMobileLayout() ? 13 : 18;
+          const offset = radius + fontSize * 0.9;
+          const below = head.y + offset + fontSize * 0.6 < ARENA.height;
+          ctx.globalAlpha = 1;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.lineJoin = "round";
+          ctx.font = `600 ${fontSize}px Sora, ui-sans-serif, system-ui, sans-serif`;
+          ctx.strokeStyle = "rgba(3, 19, 31, 0.6)";
+          ctx.lineWidth = 3;
+          ctx.fillStyle = color;
+          const labelX = clamp(head.x, fontSize, Math.max(fontSize, ARENA.width - fontSize));
+          const labelY = below ? head.y + offset : head.y - offset;
+          ctx.strokeText(`x${comboMultiplier}`, labelX, labelY);
+          ctx.fillText(`x${comboMultiplier}`, labelX, labelY);
+        }
+        ctx.restore();
+      }
+
+      // Runs every frame, so it only touches the page when something visible
+      // changed. Whole percents keep a draining timer to a few writes a second.
+      function showHudRow(hud, label, fraction, color) {
+        const percent = Math.round(clamp(fraction, 0, 1) * 100);
+        const shown = `${label}|${percent}|${color}`;
+        if (hud.shown === shown) return;
+        hud.shown = shown;
+        hud.label.textContent = label;
+        hud.fill.style.transform = `scaleX(${percent / 100})`;
+        hud.row.style.color = color;
+        hud.row.setAttribute("aria-valuenow", String(percent));
+        hud.row.setAttribute("aria-valuetext", `${label}, ${percent}%`);
+      }
+
+      function updateHud() {
+        const nextColor = FOOD_THEMES[(foodLevel + 1) % FOOD_THEMES.length].main;
+        showHudRow(hudLevel, `Level ${foodLevel + 1}`, foodLevelBites / currentFoodQuota(), currentFoodTheme().main);
+        if (hudLevel.next !== nextColor) {
+          hudLevel.next = nextColor;
+          hudLevel.end.style.background = nextColor;
+        }
+
+        const invincible = isInvincibleMode();
+        if (hudPower.row.hidden === invincible) hudPower.row.hidden = !invincible;
+        if (!invincible) return;
+
+        let value;
+        if (isInvincibilityWarningActive()) {
+          const remaining = invincibilityWarningRemaining();
+          value = remaining.toFixed(1);
+          showHudRow(hudPower, "Ending", remaining / (INVINCIBLE_ENDING_WARNING_MS / 1000), "#ffd166");
+        } else {
+          const bites = remainingInvincibleBites();
+          const timeLeft = Math.max(0, invincibleUntil - gameClock()) / INVINCIBLE_DURATION_MS;
+          value = String(bites);
+          showHudRow(hudPower, "Invincible", Math.min(bites / invincibleBitesGranted, timeLeft), "#c9a7ff");
+        }
+        if (hudPower.value !== value) {
+          hudPower.value = value;
+          hudPower.end.textContent = value;
+        }
+      }
+
       function drawGlassReflections() {
         ctx.save();
         ctx.globalCompositeOperation = "screen";
@@ -5711,6 +6062,7 @@
         drawBiteParticles();
         drawTargetLine();
         drawSnake();
+        drawComboRing();
         drawScorePopups();
         if (shaken) {
           ctx.restore();
@@ -5728,6 +6080,7 @@
         if (paused) {
           pauseStartedAt = now;
           cancelCanvasDrag();
+          clearSteerKeys();
           resetJoystick();
           resetGamepadControl();
           resetControllerTouch();
@@ -5763,6 +6116,7 @@
         lastFrame = performance.now();
         frameDeltaSeconds = 0;
         cancelCanvasDrag();
+        clearSteerKeys();
         resetJoystick();
         resetGamepadControl();
         resetControllerTouch();
@@ -5803,6 +6157,8 @@
           moveHeadWithGamepad(dt);
         } else if (dragging) {
           moveHeadTowardTarget();
+        } else if (heldSteerKeys.length) {
+          moveHeadWithKeys(dt);
         } else {
           moveHeadIdle(dt);
         }
@@ -5849,6 +6205,7 @@
         }
 
         draw();
+        updateHud();
         requestAnimationFrame(frame);
       }
 
@@ -5964,6 +6321,7 @@
         if (dragging && event.buttons === 0) endDrag(event);
       });
       window.addEventListener("keydown", steerWithKey);
+      window.addEventListener("keyup", releaseSteerKey);
       window.addEventListener("keydown", handleActionKey);
       window.addEventListener("gamepadconnected", handleGamepadConnected);
       window.addEventListener("gamepaddisconnected", handleGamepadDisconnected);
